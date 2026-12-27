@@ -107,7 +107,7 @@ details summary{cursor:pointer;font-weight:800;font-size:.86rem}
   <section class="card">
     <div class="lbl">📋 Pega tu rutina en texto</div>
     <textarea id="txt" rows="7" placeholder="Lunes (Empuje):&#10;Flexiones: 3 x 10 (pausa 1–2 min)&#10;Plancha: 3 x 30 s (pausa 1 min)"></textarea>
-    <button class="cta" id="btn-import">✨ Analizar y guardar</button>
+    <button class="cta" id="btn-import">✨ Analizar</button>
     <div id="report" class="sub" style="margin-top:9px"></div>
   </section>
   <section class="card">
@@ -777,7 +777,7 @@ document.addEventListener('touchend',e=>{if(tx===null)return;const dx=e.changedT
 /* ---------- LEER RUTINA EN TEXTO ---------- */
 const plain=t=>t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const cap=t=>t.charAt(0).toUpperCase()+t.slice(1);
-const GUESS=[[/caminat|trote|correr|subida|senderis|bici/,'walk'],[/abducc/,'abduct'],[/(puente|pelvis).*una pierna|una pierna.*puente/,'bridge1'],[/puente|pelvis|hip thrust/,'bridge'],[/pantorrill|talon/,'calf'],[/(flexion|lagartija).*pared/,'pushWall'],[/diamante|cerrada/,'push'],[/fondo.*tricep/,'dipChair'],[/tricep/,'tricepExt'],[/flexion|lagartija|push/,'push'],[/bulgar/,'bulgarian'],[/zancada|desplante/,'lunge'],[/sentadilla.*(caja|parcial|silla|banc)/,'squatBox'],[/sentadilla|squat/,'squat'],[/colgad/,'hangLeg'],[/elevacion.*pierna/,'legRaise'],[/abdom|crunch/,'crunch'],[/plancha lateral/,'sidePlank'],[/plancha/,'plank'],[/dominada|chin/,'pull'],[/remo/,'rowBent'],[/fondo/,'dipChair'],[/curl|bicep/,'curl'],[/press|hombro/,'press'],[/lateral/,'raise'],[/superman/,'superman'],[/burpee/,'burpee'],[/jumping|cardio/,'jacks']];
+const GUESS=[[/caminat|trote|correr|subida|senderis|bici/,'walk'],[/respiraci|movilidad/,'armCircle'],[/abducc/,'abduct'],[/(puente|pelvis).*una pierna|una pierna.*puente/,'bridge1'],[/puente|pelvis|hip thrust/,'bridge'],[/pantorrill|talon/,'calf'],[/(flexion|lagartija).*pared/,'pushWall'],[/diamante|cerrada/,'push'],[/fondo.*tricep/,'dipChair'],[/tricep/,'tricepExt'],[/flexion|lagartija|push/,'push'],[/bulgar/,'bulgarian'],[/zancada|desplante/,'lunge'],[/sentadilla.*(caja|parcial|silla|banc)/,'squatBox'],[/sentadilla|squat/,'squat'],[/colgad/,'hangLeg'],[/elevacion.*pierna/,'legRaise'],[/abdom|crunch/,'crunch'],[/plancha lateral/,'sidePlank'],[/plancha/,'plank'],[/dominada|chin/,'pull'],[/remo/,'rowBent'],[/fondo/,'dipChair'],[/curl|bicep/,'curl'],[/press|hombro/,'press'],[/lateral/,'raise'],[/superman/,'superman'],[/burpee/,'burpee'],[/jumping|cardio/,'jacks']];
 const guess=n=>(GUESS.find(g=>g[0].test(plain(n)))||[0,'squat'])[1];
 const RANGE='(\\d+(?:[.,]\\d+)?)(?:\\s*(?:-|–|—|a)\\s*(\\d+(?:[.,]\\d+)?))?';
 function pause(t){ // devuelve [mínimo, máximo] en segundos
@@ -785,11 +785,37 @@ function pause(t){ // devuelve [mínimo, máximo] en segundos
   const k=/min/i.test(m[3])?60:1, a=parseFloat(m[1].replace(',','.'))*k, b=m[2]?parseFloat(m[2].replace(',','.'))*k:a;
   return[Math.round(a),Math.round(b)];
 }
-const item=(name,sets,reps,rs,rn)=>({name:cap(name.trim()),sets,reps,restSet:rs,restNext:rn,anim:guess(name),tip:''});
+const item=(name,sets,reps,rs,rn)=>({name:cap(name.trim()),sets,reps:reps.replace(/\s+/g,' '),restSet:rs,restNext:rn,anim:guess(name),tip:''});
+// Perdona errores al escribir: letras cambiadas, números en palabras, "3 por 10"
+const VOCAB='lunes martes miércoles jueves viernes sábado domingo serie series repetición repeticiones descanso ronda rondas vueltas calentamiento estiramiento flexión flexiones sentadilla sentadillas plancha abdominal abdominales zancada zancadas puente pantorrilla pantorrillas dominada dominadas tríceps bíceps pelvis abducción elevación extensión segundos minutos ejercicios lagartija lagartijas'.split(' ');
+const REAL=['planta','plantas','sería','seria','fuentes','fuente','puerta','vuelta','vueltas','ronda'];
+function dist(a,b){
+  const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;
+  for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++){
+    d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+    if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+  }
+  return d[a.length][b.length];
+}
+function fixWord(w){
+  const x=plain(w);if(x.length<5||REAL.includes(w.toLowerCase())||VOCAB.some(v=>plain(v)===x))return w;
+  let best=null,score=9;
+  for(const v of VOCAB){const y=plain(v);if(y[0]!==x[0])continue;const d=dist(x,y);if(d<score&&d<=(Math.min(x.length,y.length)>=8?2:1)){best=v;score=d}}
+  if(!best)return w;
+  return w===w.toUpperCase()?best.toUpperCase():w[0]===w[0].toUpperCase()?cap(best):best;
+}
+const NUMS={un:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,doce:12,quince:15,veinte:20,treinta:30,dies:10,sinco:5,sies:6,dose:12,quinse:15};
+const NW='('+Object.keys(NUMS).join('|')+')';
+const forgive=t=>t.replace(/\p{L}+/gu,fixWord)
+  .replace(new RegExp('(?<![\\p{L}])'+NW+'(?=\\s+(?:series|serie|rondas|vueltas|min|minutos|segundos|repeticiones|reps)(?![\\p{L}]))','giu'),(m,n)=>NUMS[n.toLowerCase()])
+  .replace(new RegExp('((?:series|serie)\\s+(?:de|x|por)\\s+|\\d\\s*[x×]\\s*)'+NW+'(?![\\p{L}])','giu'),(m,a,n)=>a+NUMS[n.toLowerCase()])
+  .replace(/(\d)\s*(?:\*|por(?!\s+lado))\s*(?=\d)/gi,'$1 x ')
+  .replace(/(^|[^-–\d])(\d)\s+de\s+(?=\d+\s*(?:$|reps?|repeticiones|\(|,))/gim,'$1$2 x ');
+
 // Ordena el texto pegado: cada día y cada ejercicio en su propia línea
 function tidy(t){
   return t.normalize('NFC').replace(/(\d)\s*[x×]\s*(\d)\s*,?\s*(?:series\s+(?:de|por)|por|series\s*[x×])\s+(?=\d)/gi,'$1-$2 x ').replace(/[\u00a0\u2007\u202f]/g,' ').replace(/[\u2010\u2011\u2012\u2212]/g,'-').replace(/\*\*|__/g,'')
-    .replace(/\s*[|•●▪◦]\s*/g,'\n')
+    .replace(/\s*[|•●▪◦]\s*/g,'\n').replace(/(^|\s)\*\s+/g,'\n').replace(/(?<![x×:])[ \t]+(?=\d{1,2}[.)][ \t]+[A-ZÁÉÍÓÚ])/g,'\n')
     .replace(/([^\n])\s+(?=(?:Lunes|Martes|Miércoles|Miercoles|Jueves|Viernes|Sábado|Sabado|Domingo|LUNES|MARTES|MIÉRCOLES|JUEVES|VIERNES|SÁBADO|DOMINGO)\s*[(:—–-])/g,'$1\n')
     .replace(/^([ \t#>*-]*(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?:\s*\([^)\n]*\))?\s*:)[ \t]*(?=\S)/gim,'$1\n')
     .replace(/([^\n])[ \t]+(?=(?:Calentamiento|Estiramiento|Enfriamiento)\b)/g,'$1\n')
@@ -802,15 +828,17 @@ function parseText(text){
   const names={lunes:'Lun',martes:'Mar',miercoles:'Mié',jueves:'Jue',viernes:'Vie',sabado:'Sáb',domingo:'Dom'};
   const blocks=[],skipped=[];let cur=null;
   const open=(d,title,head)=>{cur={day:d,title,head,ex:[],free:[],rounds:1,restRound:120};blocks.push(cur)};
-  for(let line of tidy(text).split(/\n/)){
+  const lines=tidy(forgive(text)).split(/\n/).filter(l=>l.trim());
+  for(let [li,line] of lines.entries()){
     line=line.replace(/^[\s•·*▪◦>#-]+/,'').replace(/\*\*/g,'').trim();if(!line)continue;
     const p=plain(line), d=/^(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.exec(p);
     if(d){
       const par=/\(([^)]*)\)/.exec(line);
       const dash=par&&/\s[—–]\s|—/.test(par[1]), title=dash?par[1].split(/—|\s–\s/).pop().trim():'';
       const rest=line.slice(d[1].length).replace(/\([^)]*\)/,'').replace(/^[\s:—–-]+/,'').replace(/:\s*$/,'').trim();
-      open(names[d[1]],title,line);if(par&&!dash&&!/min/i.test(par[1]))cur.extra=par[1];
-      if(rest)cur.free.push(rest);
+      const lead=/^[\s]*[—–-]/.test(line.slice(d[1].length))&&!/\d\s*(?:[x×]|series)/i.test(rest);
+      open(names[d[1]],cap(title||(lead?rest.replace(/\s*~.*$/,'').trim():'')),line);if(par&&!dash&&!/min/i.test(par[1]))cur.extra=par[1];
+      if(rest&&!lead)cur.free.push(rest);
       continue;
     }
     if(/^(nota|ejemplo|semana|rutina)\b/.test(p)&&!/\d\s*[x×]\s*\d/.test(p))continue;
@@ -826,7 +854,7 @@ function parseText(text){
     const circ=/^(\d+)\s*(rondas|vueltas)\s*(\(([^)]*)\))?\s*:?\s*(.*)$/i.exec(line);
     if(circ){
       cur.rounds=+circ[1];
-      const parts=(circ[4]||'').split(/[,;]/), inEx=pause(parts.find(x=>/ejercicio/i.test(x))||''), inR=pause(parts.find(x=>/ronda|vuelta/i.test(x))||'');
+      cur.circuit=true;const parts=(circ[4]||'').split(/[,;\/]/), inEx=pause(parts.find(x=>/ejercicio/i.test(x))||''), inR=pause(parts.find(x=>/ronda|vuelta/i.test(x))||'');
       cur.restEx=inEx?inEx[0]:60;cur.restRound=inR?Math.round((inR[0]+inR[1])/2):120;
       for(const piece of (circ[5]||'').replace(/\.$/,'').split(/[,;]/)){
         const m=/^(.*?)\s+[x×]\s*(\d.*)$/.exec(piece.trim());
@@ -834,27 +862,42 @@ function parseText(text){
       }
       continue;
     }
+    if(cur.circuit){
+      const c=/^(?:\d{1,2}[.)]\s*)?(.+?)(?:\s*:\s*|\s+[x×]\s*|\s+)(\d+.*)$/.exec(line);
+      if(c){cur.ex.push(item(c[1],1,c[2].replace(/\breps?\b|\brepeticiones\b/i,'').replace(/[.;,]+$/,'').trim(),cur.restEx,cur.restEx));continue}
+    }
     // "Nombre: 3–4 x 8–12 (pausa 1–2 min)"  o  "Nombre 3 series de 10"
     const m=/^(.*?)(?:^|[:,\s(-])\s*(\d+)(?:\s*(?:-|–|a)\s*\d+)?\s*(?:series?\s*(?:de|[x×])|series?(?=\s*\d)|[x×])\s*(\d.*|al fallo.*|max.*)$/i.exec(line);
     if(m&&(m[1].trim()||cur.free.length)){
       let tail=m[3], rs=60, rn=120;
       const ps=/\(?\s*(?:pausa|descanso)\s*:?\s*([^)]*)\)?/i.exec(tail);
-      if(ps){const v=pause(ps[1]);if(v){rs=v[0];rn=v[1]}tail=tail.slice(0,ps.index)}
+      if(ps){const v=pause(ps[1]);if(v&&v[1]>=15){rs=v[0];rn=v[1]}tail=tail.slice(0,ps.index)}
       let reps=tail.replace(/[().,;:\s-]+$/,'').replace(/\brep(s|eticiones)?\b/i,'').replace(/[,;.\s]+$/,'').trim().replace(/(\d+)\s*(seg\w*|s)\b/i,'$1s');
       const span=/^\d+\s*[-–]\s*(\d+)\s*(s|min)/i.exec(reps);if(span)reps=span[1]+span[2];
       cur.ex.push(item((m[1].trim()||cur.free.pop()).replace(/[\s:,(—–-]+$/,''),+m[2],reps,rs,rn));
       continue;
     }
+    const tm=/^(.+?):\s*(\d+)(?:\s*[-–]\s*\d+)?\s*(min|seg\w*|s)\b/i.exec(line);
+    if(tm){cur.ex.push(item(tm[1],1,tm[2]+(/min/i.test(tm[3])?'min':'s'),60,60));continue}
+    const known=GUESS.find(g=>g[0].test(plain(line)));
+    // si la línea siguiente trae las series, este renglón es solo el nombre
+    const next=plain(lines[li+1]||'').replace(/^[\s•*-]+/,''), onlyName=/^(\d+\s*(x|×|series)|series|repeticiones|reps)/.test(next);
+    if(!onlyName&&line.length<60&&known&&!['walk','armCircle'].includes(known[1])){
+      const n=/^(.*?)[\s:,-]+(\d+)\s*(s|seg\w*|min)?\s*(?:reps?|repeticiones)?\.?$/i.exec(line);
+      const e=item(n?n[1].replace(/^\d{1,2}[.)]\s*/,''):line.replace(/[:.]+$/,''),3,n?n[2]+(n[3]?(/min/i.test(n[3])?'min':'s'):''):/plancha/.test(plain(line))?'30s':'10',60,120);
+      e.review=true;cur.ex.push(e);continue}
     cur.free.push(line);
   }
+  const rule=/(\d+)\s*(?:[-–]\s*\d+\s*)?min[^\n\/.]*entre ejercicios distintos/i.exec(text);
+  if(rule)blocks.forEach(b=>{if(!b.circuit)b.ex.forEach((e,i)=>{if(/\d\s*$|lado$/.test(e.reps))e.restNext=Math.max(e.restNext,rule[1]*60)})});
   const out=[];
   for(const b of blocks){
     if(!b.ex.length){
       const all=b.free.join(' ').trim();
-      if(!all||/^descanso/.test(plain(all)))continue;
+      if(!all||/^descanso/.test(plain(all))||/^descanso/.test(plain(b.title)))continue;
       if(/\d\s*[x×]\s*\d|series|repeticiones|rondas/i.test(all)){skipped.push(...b.free);continue}
-      const t=/(\d+)\s*(?:[-–]\s*\d+\s*)?min/i.exec(b.head), name=all.split(/[+(.]/)[0].trim();
-      const e=item(name,1,t&&guess(name)==='walk'?t[1]+'min':'',60,60);e.tip=cap(b.extra||(all!==name?all:''));b.ex=[e];
+      const t=/(\d+)\s*(?:[-–]\s*\d+\s*)?min/i.exec(b.head), name=b.title&&/subida|caminata|trote|paseo/i.test(all)?b.title:all.split(/[+(.]/)[0].trim();
+      const e=item(name,1,t&&guess(name)==='walk'?t[1]+'min':'',60,60);e.tip=cap(b.extra||(all!==name?all:''));e.anim=guess(name+' '+all);b.ex=[e];
     }else skipped.push(...b.free);
     out.push({day:b.day,name:b.title||b.ex[0].name,exercises:b.ex,rounds:b.rounds,restRound:b.restRound,imported:true});
   }
@@ -863,11 +906,18 @@ function parseText(text){
 $('btn-import').onclick=()=>{
   const {out,skipped}=parseText($('txt').value);
   if(!out.length){$('report').innerHTML='⚠️ No pude separar los ejercicios, así que no guardé nada. Escribe uno por línea, por ejemplo:<br><b>Flexiones: 3 x 10 (pausa 1–2 min)</b>';return toast('No encontré ejercicios')}
-  const days=out.map(r=>r.day), stamp=Date.now();
-  routines=[...out.map((r,i)=>({id:'rt_'+stamp+'_'+i,...r})),...routines.filter(r=>!(r.imported&&days.includes(r.day)))];
-  store.set(KEY,routines);render();
-  $('report').innerHTML='✅ <b>Guardado:</b><br>'+out.map(r=>`${r.day}: ${esc(r.name)} (${r.exercises.length}${r.rounds>1?', '+r.rounds+' rondas':''})`).join('<br>')+(skipped.length?'<br><br>⚠️ <b>No entendí estas líneas:</b><br>'+skipped.map(esc).join('<br>'):'')+'<br><br>Revísalas en <b>Mis rutinas</b>.';
-  toast(`${out.length} rutinas guardadas 💪`);
+  const rows=r=>r.exercises.map(e=>`<div class="line"><span>${e.review?'⚠️ ':''}${esc(e.name)}</span><b style="text-align:right">${r.rounds>1?'':e.sets+' × '}${esc(e.reps||'libre')}</b></div>`).join('');
+  $('report').innerHTML='<b style="color:#fff">Esto fue lo que entendí:</b>'+out.map(r=>`<div class="ex" style="margin-top:8px"><span class="tag">${r.day}</span> <b>${esc(r.name)}</b>${r.rounds>1?' · '+r.rounds+' rondas':''}${rows(r)}</div>`).join('')
+    +(out.some(r=>r.exercises.some(e=>e.review))?'<p>⚠️ No tenían series escritas: les puse 3. Puedes cambiarlo luego en Editar.</p>':'')
+    +(skipped.length?'<p>❓ <b>No entendí y dejé por fuera:</b><br>'+skipped.map(esc).join('<br>')+'</p>':'')
+    +'<button class="cta" id="btn-ok">✅ Está bien, guardar</button><button class="b" id="btn-no" style="width:100%;margin-top:8px">✏️ Corregir el texto</button>';
+  $('btn-ok').onclick=()=>{
+    const days=out.map(r=>r.day), stamp=Date.now();
+    routines=[...out.map((r,i)=>({id:'rt_'+stamp+'_'+i,...r})),...routines.filter(r=>!(r.imported&&days.includes(r.day)))];
+    store.set(KEY,routines);$('report').innerHTML='';render();show(0);toast(`${out.length} rutinas guardadas 💪`);
+  };
+  $('btn-no').onclick=()=>{$('report').innerHTML='';$('txt').focus();$('txt').scrollIntoView({behavior:'smooth'})};
+  $('report').scrollIntoView({behavior:'smooth'});
 };
 
 /* ---------- BOTONCITOS EN LUGAR DE LISTAS ---------- */
