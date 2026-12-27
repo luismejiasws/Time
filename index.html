@@ -786,11 +786,23 @@ function pause(t){ // devuelve [mínimo, máximo] en segundos
   return[Math.round(a),Math.round(b)];
 }
 const item=(name,sets,reps,rs,rn)=>({name:cap(name.trim()),sets,reps,restSet:rs,restNext:rn,anim:guess(name),tip:''});
+// Ordena el texto pegado: cada día y cada ejercicio en su propia línea
+function tidy(t){
+  return t.normalize('NFC').replace(/(\d)\s*[x×]\s*(\d)\s*,?\s*(?:series\s+(?:de|por)|por|series\s*[x×])\s+(?=\d)/gi,'$1-$2 x ').replace(/[\u00a0\u2007\u202f]/g,' ').replace(/[\u2010\u2011\u2012\u2212]/g,'-').replace(/\*\*|__/g,'')
+    .replace(/\s*[|•●▪◦]\s*/g,'\n')
+    .replace(/([^\n])\s+(?=(?:Lunes|Martes|Miércoles|Miercoles|Jueves|Viernes|Sábado|Sabado|Domingo|LUNES|MARTES|MIÉRCOLES|JUEVES|VIERNES|SÁBADO|DOMINGO)\s*[(:—–-])/g,'$1\n')
+    .replace(/^([ \t#>*-]*(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?:\s*\([^)\n]*\))?\s*:)[ \t]*(?=\S)/gim,'$1\n')
+    .replace(/([^\n])[ \t]+(?=(?:Calentamiento|Estiramiento|Enfriamiento)\b)/g,'$1\n')
+    .replace(/((?:Calentamiento|Estiramiento|Enfriamiento)[^\n()]*\([^)\n]*\))[ \t.;,]*(?=\S)/g,'$1\n')
+    .replace(/(\((?:[Pp]ausa|[Dd]escanso)[^)\n]*\))[ \t.;,]*(?=[A-ZÁÉÍÓÚ0-9])/g,'$1\n')
+    .replace(/([.;])[ \t]+(?=[A-ZÁÉÍÓÚ][^:.;()\n\d]{2,70}[:\s]\s*\d+(?:\s*(?:-|–|a)\s*\d+)?\s*(?:[x×]|series))/g,'$1\n')
+    .replace(/([^\n\d\s-–])[ \t]+(?=\d+\s*(?:rondas|vueltas)\b[^\n]*:)/gi,'$1\n');
+}
 function parseText(text){
   const names={lunes:'Lun',martes:'Mar',miercoles:'Mié',jueves:'Jue',viernes:'Vie',sabado:'Sáb',domingo:'Dom'};
   const blocks=[],skipped=[];let cur=null;
   const open=(d,title,head)=>{cur={day:d,title,head,ex:[],free:[],rounds:1,restRound:120};blocks.push(cur)};
-  for(let line of text.split(/\n/)){
+  for(let line of tidy(text).split(/\n/)){
     line=line.replace(/^[\s•·*▪◦>#-]+/,'').replace(/\*\*/g,'').trim();if(!line)continue;
     const p=plain(line), d=/^(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.exec(p);
     if(d){
@@ -802,7 +814,14 @@ function parseText(text){
       continue;
     }
     if(/^(nota|ejemplo|semana|rutina)\b/.test(p)&&!/\d\s*[x×]\s*\d/.test(p))continue;
-    if(/^(calentamiento|estiramiento|movilidad|enfriamiento)/.test(p)||/^descanso/.test(p))continue;
+    if(/^(calentamiento|estiramiento|movilidad|enfriamiento)/.test(p))continue;
+    if(/^(descanso|pausa)/.test(p)){ // pausa escrita en una línea aparte
+      const v=pause(line),last=cur&&cur.ex[cur.ex.length-1];if(v&&last){last.restSet=v[0];last.restNext=v[1]}continue}
+    if(cur){ // "Series: 3" y "Repeticiones: 10" en líneas aparte, debajo del nombre
+      const se=/^series\s*:?\s*(\d+)(?:\s*(?:-|–|a)\s*\d+)?\s*$/i.exec(line), re=/^(?:repeticiones|reps)\s*:?\s*(.+)$/i.exec(line);
+      if(se){const name=cur.free.pop();if(name){cur.ex.push(item(name.replace(/:\s*$/,''),+se[1],'',60,120));continue}}
+      if(re&&cur.ex.length){cur.ex[cur.ex.length-1].reps=re[1].trim();continue}
+    }
     if(!cur){if(!/\d\s*[x×]\s*\d|rondas/.test(p))continue;open(day,'','')}
     const circ=/^(\d+)\s*(rondas|vueltas)\s*(\(([^)]*)\))?\s*:?\s*(.*)$/i.exec(line);
     if(circ){
@@ -816,25 +835,26 @@ function parseText(text){
       continue;
     }
     // "Nombre: 3–4 x 8–12 (pausa 1–2 min)"  o  "Nombre 3 series de 10"
-    const m=/^(.*?)[:\s]\s*(\d+)(?:\s*[-–]\s*\d+)?\s*(?:[x×]|series?\s+de)\s*(.+)$/i.exec(line);
-    if(m&&m[1].trim()){
+    const m=/^(.*?)(?:^|[:,\s(-])\s*(\d+)(?:\s*(?:-|–|a)\s*\d+)?\s*(?:series?\s*(?:de|[x×])|series?(?=\s*\d)|[x×])\s*(\d.*|al fallo.*|max.*)$/i.exec(line);
+    if(m&&(m[1].trim()||cur.free.length)){
       let tail=m[3], rs=60, rn=120;
       const ps=/\(?\s*(?:pausa|descanso)\s*:?\s*([^)]*)\)?/i.exec(tail);
       if(ps){const v=pause(ps[1]);if(v){rs=v[0];rn=v[1]}tail=tail.slice(0,ps.index)}
-      let reps=tail.replace(/[().\s]+$/,'').replace(/\brep(s|eticiones)?\b/i,'').trim().replace(/(\d+)\s*(seg\w*|s)\b/i,'$1s');
+      let reps=tail.replace(/[().,;:\s-]+$/,'').replace(/\brep(s|eticiones)?\b/i,'').replace(/[,;.\s]+$/,'').trim().replace(/(\d+)\s*(seg\w*|s)\b/i,'$1s');
       const span=/^\d+\s*[-–]\s*(\d+)\s*(s|min)/i.exec(reps);if(span)reps=span[1]+span[2];
-      cur.ex.push(item(m[1].replace(/:\s*$/,''),+m[2],reps,rs,rn));
+      cur.ex.push(item((m[1].trim()||cur.free.pop()).replace(/[\s:,(—–-]+$/,''),+m[2],reps,rs,rn));
       continue;
     }
-    if(cur.ex.length)skipped.push(line);else cur.free.push(line);
+    cur.free.push(line);
   }
   const out=[];
   for(const b of blocks){
     if(!b.ex.length){
       const all=b.free.join(' ').trim();
       if(!all||/^descanso/.test(plain(all)))continue;
+      if(/\d\s*[x×]\s*\d|series|repeticiones|rondas/i.test(all)){skipped.push(...b.free);continue}
       const t=/(\d+)\s*(?:[-–]\s*\d+\s*)?min/i.exec(b.head), name=all.split(/[+(.]/)[0].trim();
-      const e=item(name,1,t?t[1]+'min':'',60,60);e.tip=cap(b.extra||(all!==name?all:''));b.ex=[e];
+      const e=item(name,1,t&&guess(name)==='walk'?t[1]+'min':'',60,60);e.tip=cap(b.extra||(all!==name?all:''));b.ex=[e];
     }else skipped.push(...b.free);
     out.push({day:b.day,name:b.title||b.ex[0].name,exercises:b.ex,rounds:b.rounds,restRound:b.restRound,imported:true});
   }
@@ -842,7 +862,7 @@ function parseText(text){
 }
 $('btn-import').onclick=()=>{
   const {out,skipped}=parseText($('txt').value);
-  if(!out.length)return toast('No encontré ejercicios. Ejemplo: Flexiones: 3 x 10');
+  if(!out.length){$('report').innerHTML='⚠️ No pude separar los ejercicios, así que no guardé nada. Escribe uno por línea, por ejemplo:<br><b>Flexiones: 3 x 10 (pausa 1–2 min)</b>';return toast('No encontré ejercicios')}
   const days=out.map(r=>r.day), stamp=Date.now();
   routines=[...out.map((r,i)=>({id:'rt_'+stamp+'_'+i,...r})),...routines.filter(r=>!(r.imported&&days.includes(r.day)))];
   store.set(KEY,routines);render();
@@ -873,6 +893,8 @@ const n1=v=>v.toFixed(1).replace('.',',');
 const nice=d=>new Date(d+'T12:00').toLocaleDateString('es-VE',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
 const todayISO=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 function renderBody(){
+  // Completa los registros hechos antes de guardar el índice
+  if(body.cm&&body.log.some(p=>!p.imc)){body.log.forEach(p=>{if(!p.imc)p.imc=Math.round(p.kg/(body.cm/100)**2*10)/10});store.set(WKEY,body)}
   const last=body.log[body.log.length-1], h=body.cm/100;
   let out='<div class="lbl">Índice de masa corporal</div>';
   if(!last||!h)out+='<div class="sub">Registra tu peso y estatura para calcularlo.</div>';
@@ -891,7 +913,7 @@ function renderBody(){
       const xy=pts.map((p,i)=>[10+i*280/(pts.length-1),max===min?45:80-(p.kg-min)/(max-min)*70]);
       list+=`<svg viewBox="0 0 300 90" style="width:100%"><polyline points="${xy.join(' ')}" fill="none" stroke="#c084fc" stroke-width="3"/>${xy.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="#fff"/>`).join('')}</svg>`;
     }
-    list+=body.log.map((p,i)=>{const d=i?p.kg-body.log[i-1].kg:0;return`<div class="line"><span>${nice(p.d)}</span><span><b>${n1(p.kg)} kg</b> ${i&&Math.abs(d)>.04?`<span class="sub">${d>0?'▲ +':'▼ −'}${n1(Math.abs(d))}</span>`:''}</span><button class="b small" data-x="${p.d}">✕</button></div>`}).reverse().join('');
+    list+=body.log.map((p,i)=>{const d=i?p.kg-body.log[i-1].kg:0;return`<div class="line"><span>${nice(p.d)}<br><span class="sub">IMC ${p.imc?n1(p.imc):'—'}</span></span><span><b>${n1(p.kg)} kg</b> ${i&&Math.abs(d)>.04?`<span class="sub">${d>0?'▲ +':'▼ −'}${n1(Math.abs(d))}</span>`:''}</span><button class="b small" data-x="${p.d}">✕</button></div>`}).reverse().join('');
   }
   $('hist').innerHTML=list;
   $('hist').querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>ask('¿Borrar ese registro?',()=>{body.log=body.log.filter(p=>p.d!==b.dataset.x);store.set(WKEY,body);renderBody()}));
@@ -910,7 +932,7 @@ $('btn-weigh').onclick=()=>{
   if(!(kg>=25&&kg<=350))return toast('Revisa el peso y la unidad');
   if(!(cm>=100&&cm<=250))return toast('Escribe tu estatura en centímetros');
   body.cm=Math.round(cm);body.age=age;body.sex=$('w-sex').value;$('w-cm').value=body.cm;
-  body.log=[...body.log.filter(p=>p.d!==d),{d,kg}].sort((a,b)=>a.d.localeCompare(b.d));
+  body.log=[...body.log.filter(p=>p.d!==d),{d,kg,imc:Math.round(kg/(body.cm/100)**2*10)/10}].sort((a,b)=>a.d.localeCompare(b.d));
   store.set(WKEY,body);$('w-kg').value='';conv();renderBody();toast('Peso registrado ✔');
 };
 
