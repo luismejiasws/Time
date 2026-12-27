@@ -102,6 +102,9 @@ details summary{cursor:pointer;font-weight:800;font-size:.86rem}
 #run{position:fixed;inset:0;background:#09090ff5;z-index:12;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center}
 #run .ring{width:260px;height:260px;margin:18px auto}
 #clock{font-size:3.8rem}
+.step input.time{width:84px;padding:8px 4px;text-align:center;font-size:1.1rem;font-weight:900;font-variant-numeric:tabular-nums}
+#btn-close.ringing{background:#ef4444;font-size:1.4rem;padding:26px;animation:shake .5s linear infinite}
+@keyframes shake{25%{transform:translateX(-7px) scale(1.03)}75%{transform:translateX(7px) scale(1.03)}}
 </style>
 </head>
 <body>
@@ -157,12 +160,23 @@ let data=store.get(CKEY,null)||{series:[60,60,60],ex:[120,120,120]};
 const GROUPS=[['series','Descansos entre series',60],['ex','Descansos entre ejercicios',120]];
 const done=new Set();
 const save=()=>store.set(CKEY,data);
+// "1.33" = 1 minuto 33 segundos · "2" = 2 minutos · "0.45" = 45 segundos
+function readTime(t){
+  const m=/^\s*(\d{0,2})(?:\s*[.,:]\s*(\d{0,2}))?\s*$/.exec(t);if(!m)return 0;
+  const s=(+m[1]||0)*60+(+(m[2]||'').padEnd(2,'0')||0);return s>0&&s<=3600?s:0;
+}
 function render(){
   $('groups').innerHTML=GROUPS.map(([k,title])=>`<div class="head"><span>${title}</span><div class="step"><button data-n="${k}" data-d="-1">−</button><b>${data[k].length}</b><button data-n="${k}" data-d="1">+</button></div></div>`+
-    data[k].map((s,i)=>`<div class="rest ${done.has(k+i)?'done':''}"><div><div class="sub">Descanso ${i+1}${done.has(k+i)?' ✓':''}</div><div class="step"><button data-t="${k}" data-i="${i}" data-d="-30">−</button><b>${fmt(s)}</b><button data-t="${k}" data-i="${i}" data-d="30">+</button></div></div><button class="go" data-go="${k}" data-i="${i}">▶ Iniciar</button></div>`).join('')).join('');
+    data[k].map((s,i)=>`<div class="rest ${done.has(k+i)?'done':''}"><div><div class="sub">Descanso ${i+1}${done.has(k+i)?' ✓':''}</div><div class="step"><button data-t="${k}" data-i="${i}" data-d="-30">−</button><input class="time" type="text" inputmode="decimal" data-edit="${k}" data-i="${i}" value="${fmt(s)}" aria-label="Tiempo"><button data-t="${k}" data-i="${i}" data-d="30">+</button></div></div><button class="go" data-go="${k}" data-i="${i}">▶ Iniciar</button></div>`).join('')).join('');
   const each=(q,fn)=>$('groups').querySelectorAll(q).forEach(b=>b.onclick=()=>fn(b.dataset));
   each('[data-n]',d=>{const a=data[d.n];if(+d.d>0&&a.length<12)a.push(a[a.length-1]||GROUPS.find(g=>g[0]===d.n)[2]);else if(+d.d<0&&a.length){a.pop();done.delete(d.n+a.length)}save();render()});
-  each('[data-t]',d=>{data[d.t][d.i]=Math.min(900,Math.max(30,data[d.t][d.i]+ +d.d));save();render()});
+  each('[data-t]',d=>{data[d.t][d.i]=Math.min(900,Math.max(5,data[d.t][d.i]+ +d.d));save();render()});
+  $('groups').querySelectorAll('[data-edit]').forEach(x=>{
+    x.onfocus=()=>x.select();
+    x.onkeydown=e=>{if(e.key==='Enter')x.blur()};
+    // Solo cambia este cuadro, así el botón Iniciar responde al primer toque
+    x.onchange=()=>{const v=readTime(x.value);if(v){data[x.dataset.edit][x.dataset.i]=v;save()}else toast('Escribe el tiempo así: 1.33');x.value=fmt(data[x.dataset.edit][x.dataset.i])};
+  });
   each('[data-go]',d=>start(`Descanso ${+d.i+1} ${d.go==='series'?'entre series':'entre ejercicios'}`,data[d.go][d.i],d.go+d.i));
 }
 $('btn-reset').onclick=()=>{done.clear();render();toast('Listo para empezar de nuevo')};
@@ -171,8 +185,34 @@ $('btn-reset').onclick=()=>{done.clear();render();toast('Listo para empezar de n
 let ac=null,alarmId=null,lock=null,T=null;
 function unlockAudio(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch{}}
 function beep(freq,dur=.18){try{const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.frequency.value=freq;g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+dur)}catch{}}
-function stopAlarm(){clearInterval(alarmId);alarmId=null;navigator.vibrate&&navigator.vibrate(0)}
-function alarm(){stopAlarm();let n=0;const ring=()=>{if(n>=16)return stopAlarm();beep(n++%2?1568:1175,.5)};ring();alarmId=setInterval(ring,625);navigator.vibrate&&navigator.vibrate(Array(13).fill(0).map((_,i)=>i%2?300:500))}
+// Timbre tipo teléfono: "riiing riiing", dos tonos agudos golpeando 24 veces por segundo
+const ALARM_S=60;
+let ringNodes=[],vibId=null;
+function buildRing(ctx,t0,secs){
+  const out=ctx.createGain(),limit=ctx.createDynamicsCompressor(),hit=ctx.createGain(),env=ctx.createGain(),lfo=ctx.createOscillator(),depth=ctx.createGain();
+  limit.threshold.value=-8;limit.ratio.value=20;limit.attack.value=.002;out.gain.value=1.6;
+  hit.gain.value=.6;depth.gain.value=.4;lfo.type='square';lfo.frequency.value=24;lfo.connect(depth);depth.connect(hit.gain);
+  const tones=[1400,1750,2800].map((f,n)=>{const o=ctx.createOscillator(),g=ctx.createGain();o.type='square';o.frequency.value=f;g.gain.value=n<2?.55:.25;o.connect(g);g.connect(hit);return o});
+  env.gain.setValueAtTime(0,t0);
+  for(let t=0;t<secs;t+=3)for(const a of [0,1.3]){ // dos timbrazos y una pausa
+    env.gain.setValueAtTime(1,t0+t+a);env.gain.setValueAtTime(0,t0+t+a+1);
+  }
+  hit.connect(env);env.connect(limit);limit.connect(out);out.connect(ctx.destination);
+  const all=[...tones,lfo];all.forEach(o=>{o.start(t0);o.stop(t0+secs)});
+  return[out,...all];
+}
+function stopAlarm(){
+  clearTimeout(alarmId);alarmId=null;clearInterval(vibId);vibId=null;navigator.vibrate&&navigator.vibrate(0);
+  ringNodes.forEach(n=>{try{n.stop&&n.stop();n.disconnect()}catch{}});ringNodes=[];
+  $('btn-close').classList.remove('ringing');
+}
+function alarm(){
+  stopAlarm();
+  try{ac.resume();ringNodes=buildRing(ac,ac.currentTime+.05,ALARM_S)}catch{}
+  const buzz=()=>navigator.vibrate&&navigator.vibrate([1000,300,1000]);buzz();vibId=setInterval(buzz,3000);
+  $('btn-close').classList.add('ringing');
+  alarmId=setTimeout(()=>{stopAlarm();$('btn-close').textContent='✔ Listo'},ALARM_S*1000);
+}
 async function wake(){try{if(navigator.wakeLock&&(!lock||lock.released))lock=await navigator.wakeLock.request('screen')}catch{}}
 function start(name,secs,id){
   unlockAudio();stopAlarm();wake();
@@ -184,7 +224,7 @@ function tick(){
   const left=(T.paused?T.left:T.end-Date.now())/1000, c=Math.ceil(left);
   if(!T.paused&&c>0&&c<=3&&T.beeped!==c){T.beeped=c;beep(880)}
   $('clock').textContent=fmt(left);$('arc').style.strokeDashoffset=452*(1-Math.max(0,left/T.total));
-  if(left<=0&&!T.paused){T.over=true;if(T.id){done.add(T.id);render()}alarm();$('r-name').textContent=T.name+' terminado';$('controls').classList.add('hide');$('btn-close').textContent='🔕 Listo'}
+  if(left<=0&&!T.paused){T.over=true;if(T.id){done.add(T.id);render()}alarm();$('r-name').textContent=T.name+' terminado';$('controls').classList.add('hide');$('btn-close').textContent='🔕 DETENER ALARMA'}
 }
 function close(){stopAlarm();T=null;$('run').classList.add('hide');lock&&lock.release().catch(()=>{})}
 $('btn-close').onclick=close;
